@@ -30,3 +30,12 @@ pin. The five Dockerfiles now select the security update
 Other package pins, base-image digests, scanner execution, integrity checks and
 failure criteria are preserved. The failed run remains evidence; this repair
 does not accept its findings or make an incomplete build successful.
+
+The successor run `49047420975` built and scanned the images but exposed
+Docker's containerd identity format: `.Id` and Trivy ImageID identify an OCI
+index instead of its image config. The collector and verifier now validate the
+archived index/manifest SHA-256 chain, exact config and layer list, and tag
+before accepting that engine ID. The separate config digest remains recorded.
+Classic Docker archives retain their existing contract. Negative tests reject
+wrong config/layers, tampered hashes, sizes, duplicate metadata and unrelated IDs.
+This changes identity compatibility, not findings or integrity failure criteria.

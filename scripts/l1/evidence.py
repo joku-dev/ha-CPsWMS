@@ -62,7 +62,52 @@ def archive_identity(path):
         tags = entry.get('RepoTags') or []
         if not isinstance(tags, list) or not all(isinstance(tag, str) for tag in tags):
             raise ValueError('Docker archive tags are invalid')
-        return {'config_digest': digest, 'repo_tags': tags, 'layer_count': len(entry.get('Layers') or [])}
+        # Classic Docker exposes the config digest as .Id. Containerd can expose
+        # an OCI index/manifest digest instead. Bind that ID through the actual
+        # archived descriptors to the SAME config and layer list.
+        image_ids = [digest]
+
+        def metadata(name):
+            matches = [member for member in archive.getmembers() if member.name == name]
+            if len(matches) != 1 or not matches[0].isfile() or matches[0].size > 1024 * 1024:
+                raise ValueError('Missing, ambiguous or oversized OCI metadata')
+            return archive.extractfile(matches[0]).read()
+
+        def descriptor_identity(descriptor, depth=0):
+            identity = descriptor.get('digest', '')
+            if depth > 2 or not re.fullmatch(r'sha256:[a-f0-9]{64}', identity):
+                raise ValueError('Invalid OCI descriptor identity')
+            raw = metadata('blobs/sha256/' + identity.removeprefix('sha256:'))
+            if len(raw) != descriptor.get('size') or 'sha256:' + hashlib.sha256(raw).hexdigest() != identity:
+                raise ValueError('OCI descriptor digest or size mismatch')
+            record = json.loads(raw)
+            if record.get('schemaVersion') != 2 or record.get('mediaType') != descriptor.get('mediaType'):
+                raise ValueError('OCI descriptor type mismatch')
+            if record['mediaType'] == 'application/vnd.oci.image.index.v1+json':
+                children = [child for child in record.get('manifests', [])
+                            if child.get('annotations', {}).get('vnd.docker.reference.type') != 'attestation-manifest']
+                if len(children) != 1:
+                    raise ValueError('Expected exactly one OCI runtime image')
+                linked = descriptor_identity(children[0], depth + 1)
+            elif record['mediaType'] == 'application/vnd.oci.image.manifest.v1+json':
+                config = record.get('config', {})
+                if (config.get('digest') != digest
+                        or config.get('size') != len(archive.extractfile(config_name).read())
+                        or ['blobs/sha256/' + layer.get('digest', '').removeprefix('sha256:')
+                            for layer in record.get('layers', [])] != entry.get('Layers', [])):
+                    raise ValueError('OCI manifest refers to another config or layer set')
+                linked = [digest]
+            else:
+                raise ValueError('Unsupported OCI descriptor type')
+            return linked + [identity]
+
+        if any(member.name == 'index.json' for member in archive.getmembers()):
+            index = json.loads(metadata('index.json'))
+            if index.get('schemaVersion') != 2 or len(index.get('manifests', [])) != 1:
+                raise ValueError('Expected exactly one OCI archive root')
+            image_ids = descriptor_identity(index['manifests'][0])
+        return {'config_digest': digest, 'repo_tags': tags,
+                'layer_count': len(entry.get('Layers') or []), 'image_ids': image_ids}
 
 
 def context():
@@ -227,7 +272,7 @@ def image(out, service):
     if checks[-1]:
         try:
             transport = archive_identity(out / 'image.tar')
-            checks.append(transport['config_digest'] == image_id and tag in transport['repo_tags'])
+            checks.append(image_id in transport['image_ids'] and tag in transport['repo_tags'])
         except (OSError, ValueError, KeyError, tarfile.TarError):
             checks.append(False)
     if all(checks):

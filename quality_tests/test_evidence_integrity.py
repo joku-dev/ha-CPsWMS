@@ -126,6 +126,67 @@ def test_trivy_070_binds_image_metadata_not_repository_artifact_id(image_evidenc
     assert inspect_image(image_evidence, 'query-api')['components'] == 1
 
 
+def oci_image_evidence(directory, fault=None):
+    """Explicitly synthetic containerd archive; no actual image/tool execution."""
+    path = directory / 'image.tar'
+    with tarfile.open(path) as archive:
+        files = {member.name: archive.extractfile(member).read() for member in archive}
+    subject = json.loads((directory / 'subject.json').read_text())
+    config = subject['archive_config_digest']
+
+    def blob(record):
+        raw = json.dumps(record).encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        files['blobs/sha256/' + digest] = raw
+        return {'digest': 'sha256:' + digest, 'size': len(raw), 'mediaType': record['mediaType']}
+
+    manifest = {'schemaVersion': 2, 'mediaType': 'application/vnd.oci.image.manifest.v1+json',
+                'config': {'digest': config, 'size': len(files['blobs/sha256/' + config[7:]])}, 'layers': []}
+    if fault == 'config':
+        manifest['config']['digest'] = 'sha256:' + 'f' * 64
+    if fault == 'layers':
+        manifest['layers'] = [{'digest': 'sha256:' + 'f' * 64}]
+    child = blob(manifest)
+    if fault == 'hash':
+        files['blobs/sha256/' + child['digest'][7:]] += b' '
+    if fault == 'size':
+        child['size'] += 1
+    index = {'schemaVersion': 2, 'mediaType': 'application/vnd.oci.image.index.v1+json',
+             'manifests': [child, {'annotations': {'vnd.docker.reference.type': 'attestation-manifest'}}]}
+    root = blob(index)
+    files['index.json'] = json.dumps({'schemaVersion': 2, 'manifests': [root]}).encode()
+    with tarfile.open(path, 'w') as archive:
+        for name, raw in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(raw)
+            archive.addfile(info, io.BytesIO(raw))
+            if fault == 'duplicate' and name == 'blobs/sha256/' + child['digest'][7:]:
+                archive.addfile(info, io.BytesIO(raw))
+    subject['image_id'] = 'sha256:' + '9' * 64 if fault == 'unbound' else root['digest']
+    subject['archive_sha256'] = sha(path)
+    write(directory / 'subject.json', subject)
+    sbom = json.loads((directory / 'sbom.cyclonedx.json').read_text())
+    sbom['metadata']['component']['properties'][0]['value'] = subject['image_id']
+    write(directory / 'sbom.cyclonedx.json', sbom)
+    scan = json.loads((directory / 'vulnerabilities.json').read_text())
+    scan['Metadata']['ImageID'] = subject['image_id']
+    write(directory / 'vulnerabilities.json', scan)
+
+
+def test_containerd_index_is_bound_to_the_actual_config_and_layers(image_evidence):
+    oci_image_evidence(image_evidence)
+    result = inspect_image(image_evidence, 'query-api')
+    assert result['image_id'] != result['archive_config_digest']
+    assert result['components'] == 1
+
+
+@pytest.mark.parametrize('fault', ['config', 'layers', 'hash', 'size', 'duplicate', 'unbound'])
+def test_invalid_oci_identity_chain_is_rejected(image_evidence, fault):
+    oci_image_evidence(image_evidence, fault)
+    with pytest.raises(ValueError):
+        inspect_image(image_evidence, 'query-api')
+
+
 def test_other_image_scan_is_rejected(image_evidence):
     write(image_evidence / 'vulnerabilities.json', {'ArtifactID': 'sha256:' + 'a' * 64,
         'Metadata': {'ImageID': 'sha256:' + 'c' * 64}, 'Results': [{'Target': 'os'}]})
