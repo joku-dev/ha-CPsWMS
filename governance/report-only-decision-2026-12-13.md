@@ -20,3 +20,13 @@ This is a configuration decision, not a new successful assessment, evidence
 approval, waiver, source approval or production release. The central follow-up
 is GCR-2026-232 in `joku-dev/devsecops-governance-framework`. Reactivating blocking
 requires technical readiness, accountable approval and a separate consumer change.
+
+## Technical qualification follow-up
+
+PR qualification run `49047118196` failed while building the application and
+Neo4j images: Debian no longer offered the exact `libpcre2-8-0=10.46-1~deb13u2`
+pin. The five Dockerfiles now select the security update
+[`10.46-1~deb13u3`](https://packages.debian.org/en/trixie/libpcre2-8-0).
+Other package pins, base-image digests, scanner execution, integrity checks and
+failure criteria are preserved. The failed run remains evidence; this repair
+does not accept its findings or make an incomplete build successful.
