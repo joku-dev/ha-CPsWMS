@@ -123,6 +123,7 @@ jobs:
     needs: prepare-devsecops-evidence
     uses: joku-dev/devsecops-governance-framework/.github/workflows/devsecops-baseline-l1-v1.1.3.yml@l1-baseline-v1.1.3
     with:
+      governance_mode: report-only
       max_allowed_severity: high
       artifact_path: dist/application-artifact.txt
       sbom_path: security/sbom.cyclonedx.json

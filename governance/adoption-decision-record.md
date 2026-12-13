@@ -1,5 +1,9 @@
 # Adoption Decision Record
 
+Current enforcement configuration: see the
+[13 December 2026 report-only decision](report-only-decision-2026-12-13.md).
+The evaluated runs and approvals below retain their original historical scope.
+
 ## Decision Metadata
 
 | Field | Value |

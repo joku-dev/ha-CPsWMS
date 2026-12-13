@@ -11,13 +11,12 @@ on:
   workflow_dispatch:
     inputs:
       governance_mode:
-        description: "DevSecOps governance mode for manual runs"
+        description: "Report-only operation; blocking requires a separate readiness decision"
         required: true
         default: "report-only"
         type: choice
         options:
           - report-only
-          - block-on-error
 
 jobs:
   devsecops-governance:
@@ -26,7 +25,7 @@ jobs:
     permissions:
       contents: read
     env:
-      GOVERNANCE_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.governance_mode || 'report-only' }}
+      GOVERNANCE_MODE: report-only
     steps:
       - name: Checkout application repository
         uses: actions/checkout@v4

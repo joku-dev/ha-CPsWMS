@@ -84,8 +84,8 @@ def inspect_image(directory, service):
     if sha(directory / 'image.tar') != subject['archive_sha256']:
         raise ValueError('Archive digest mismatch')
     identity = archive_identity(directory / 'image.tar')
-    if (subject.get('archive_config_digest') != subject['image_id']
-            or identity['config_digest'] != subject['image_id']
+    if (subject.get('archive_config_digest') != identity['config_digest']
+            or subject['image_id'] not in identity['image_ids']
             or subject.get('archive_tag') not in identity['repo_tags']):
         raise ValueError('Archive transport identity mismatch')
     sbom = load(directory / 'sbom.cyclonedx.json')
@@ -97,7 +97,8 @@ def inspect_image(directory, service):
         raise ValueError('SBOM bound to another image')
     scan = load(directory / 'vulnerabilities.json')
     results = scan.get('Results', [])
-    # Trivy 0.70 ArtifactID hashes image + repository; ImageID is the Docker config digest.
+    # ArtifactID is scanner-specific; ImageID must match the inspected engine ID
+    # that the verified archive links to its actual config and layers.
     if not results or scan.get('Metadata', {}).get('ImageID') != subject['image_id']:
         raise ValueError('Scan missing results or bound to another image')
     for name in ('build', 'sbom', 'vulnerabilities', 'archive'):
