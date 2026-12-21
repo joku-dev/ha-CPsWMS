@@ -22,11 +22,14 @@ from report import (
 )
 
 
-def test_main_ruleset_requires_controls_and_no_bypass(tmp_path):
+@pytest.fixture
+def main_ruleset_detail(tmp_path):
     write(tmp_path / 'rulesets.json', {'http_status': 200, 'data': [{'id': 42}]})
-    ruleset = {
+    write(tmp_path / 'rules.json', {'http_status': 403})
+    return {
         'id': 42,
         'name': 'main protection',
+        'target': 'branch',
         'enforcement': 'active',
         'bypass_actors': [],
         'conditions': {'ref_name': {'include': ['refs/heads/main'], 'exclude': []}},
@@ -40,10 +43,55 @@ def test_main_ruleset_requires_controls_and_no_bypass(tmp_path):
                     'Architecture Runtime Governance', 'L1 coverage report')]}},
         ],
     }
+
+
+def test_main_ruleset_requires_controls_and_no_bypass(tmp_path, main_ruleset_detail):
+    ruleset = main_ruleset_detail
     write(tmp_path / 'ruleset-details.json', [{'http_status': 200, 'data': ruleset}])
-    assert inspect_main_ruleset(tmp_path)['id'] == 42
+    result = inspect_main_ruleset(tmp_path)
+    assert result['id'] == 42
+    assert result['required_approvals'] == 0
     ruleset['bypass_actors'] = [{'actor_type': 'RepositoryRole', 'actor_id': 5}]
     write(tmp_path / 'ruleset-details.json', [{'http_status': 200, 'data': ruleset}])
+    assert inspect_main_ruleset(tmp_path) is None
+
+
+@pytest.mark.parametrize('value', [None, False, 0, '', {}, 'omitted'])
+def test_unavailable_bypass_list_is_not_an_empty_list(tmp_path, main_ruleset_detail, value):
+    if value == 'omitted':
+        del main_ruleset_detail['bypass_actors']
+    else:
+        main_ruleset_detail['bypass_actors'] = value
+    write(tmp_path / 'ruleset-details.json', [{'http_status': 200, 'data': main_ruleset_detail}])
+    assert inspect_main_ruleset(tmp_path) is None
+
+
+@pytest.mark.parametrize('selector, exclusion, effective_id, proven', [
+    ('~DEFAULT_BRANCH', [], None, False),
+    ('~DEFAULT_BRANCH', [], 41, False),
+    ('~DEFAULT_BRANCH', [], 42, True),
+    ('refs/heads/main', ['refs/heads/main'], 42, False),
+    ('refs/heads/main', ['~ALL'], 42, False),
+    ('refs/heads/main', ['refs/heads/m*'], None, False),
+    ('refs/heads/main', ['refs/heads/other'], 42, True),
+])
+def test_main_selector_needs_matching_effective_rules(
+        tmp_path, main_ruleset_detail, selector, exclusion, effective_id, proven):
+    rule = main_ruleset_detail
+    rule['conditions']['ref_name'] = {'include': [selector], 'exclude': exclusion}
+    write(tmp_path / 'ruleset-details.json', [{'http_status': 200, 'data': rule}])
+    if effective_id is not None:
+        effective = [dict(entry, ruleset_id=effective_id) for entry in rule['rules']]
+        write(tmp_path / 'rules.json', {'http_status': 200, 'data': effective})
+    assert (inspect_main_ruleset(tmp_path) is not None) is proven
+
+
+def test_ambiguous_details_and_wrong_target_never_prove_main(tmp_path, main_ruleset_detail):
+    row = {'http_status': 200, 'data': main_ruleset_detail}
+    write(tmp_path / 'ruleset-details.json', [row, row])
+    assert inspect_main_ruleset(tmp_path) is None
+    main_ruleset_detail['target'] = 'tag'
+    write(tmp_path / 'ruleset-details.json', [row])
     assert inspect_main_ruleset(tmp_path) is None
 
 
